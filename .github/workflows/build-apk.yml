@@ -20,27 +20,54 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Find ZIP
+        shell: bash
+        run: |
+          echo "🔍 Looking for Android project ZIP..."
+
+          ZIP_FILE=$(find . -maxdepth 2 -type f -iname "*.zip" | head -n 1)
+
+          if [ -z "$ZIP_FILE" ]; then
+            echo "❌ No ZIP file found!"
+            exit 1
+          fi
+
+          echo "✅ ZIP found: $ZIP_FILE"
+          echo "ZIP_FILE=$ZIP_FILE" >> "$GITHUB_ENV"
+
+      - name: Extract project
+        shell: bash
+        run: |
+          mkdir -p extracted
+
+          unzip -o "$ZIP_FILE" -d extracted
+
+          echo "📂 Extracted files:"
+          find extracted -maxdepth 4 -type f | sort | head -200
+
       - name: Find Gradle project
         shell: bash
         run: |
-          echo "🔍 Searching for Gradle project..."
-
-          SETTINGS=$(find . -type f \( \
+          SETTINGS=$(find extracted -type f \( \
             -name "settings.gradle" \
             -o -name "settings.gradle.kts" \
           \) | head -n 1)
 
           if [ -z "$SETTINGS" ]; then
-            echo "❌ Gradle project not found!"
+            echo "❌ No Android Gradle project found!"
             echo ""
-            echo "Repository structure:"
-            find . -maxdepth 5 -type f | sort
+            echo "Searching for build files:"
+            find extracted -type f \( \
+              -name "build.gradle" \
+              -o -name "build.gradle.kts" \
+              -o -name "package.json" \
+            \) | sort
             exit 1
           fi
 
           PROJECT_DIR=$(dirname "$SETTINGS")
 
-          echo "✅ Gradle project found:"
+          echo "✅ Gradle project:"
           echo "$PROJECT_DIR"
 
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
@@ -50,45 +77,24 @@ jobs:
         with:
           gradle-version: '8.10'
 
-      - name: Check Gradle project
-        shell: bash
-        run: |
-          echo "📁 Project directory:"
-          echo "$PROJECT_DIR"
-          echo ""
-          echo "📂 Project files:"
-          ls -la "$PROJECT_DIR"
-
-      - name: Check Android module
+      - name: Build APK
         shell: bash
         run: |
           cd "$PROJECT_DIR"
 
-          if [ ! -d "app" ]; then
-            echo "⚠️ app folder not found at root."
-            echo "Searching for Android modules..."
-            find . -type f \( \
-              -name "build.gradle" \
-              -o -name "build.gradle.kts" \
-            \) | sort
+          if [ -f "./gradlew" ]; then
+            chmod +x ./gradlew
+            ./gradlew assembleDebug --stacktrace
           else
-            echo "✅ Android app module found."
+            gradle assembleDebug --stacktrace
           fi
-
-      - name: Build Debug APK
-        shell: bash
-        run: |
-          cd "$PROJECT_DIR"
-
-          echo "🔨 Building APK..."
-          gradle assembleDebug --stacktrace
 
       - name: Find APK
         shell: bash
         run: |
-          echo "🔍 Searching for generated APK..."
+          echo "🔍 Searching for APK..."
 
-          find "$PROJECT_DIR" \
+          find extracted \
             -type f \
             -name "*.apk" \
             -print
@@ -97,6 +103,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: asif
-          path: '**/build/outputs/apk/debug/*.apk'
+          path: 'extracted/**/build/outputs/apk/debug/*.apk'
           if-no-files-found: error
           retention-days: 7
